@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:audioplayers/audioplayers.dart';
 
 class VRWebView extends StatefulWidget {
   final bool soundEnabled;
@@ -14,10 +17,19 @@ class VRWebView extends StatefulWidget {
 class _VRWebViewState extends State<VRWebView> {
   late final WebViewController controller;
   bool isLoading = true;
+  StreamSubscription? _orientationSubscription;
+  final AudioPlayer _audioPlayer = AudioPlayer();
 
   @override
   void initState() {
     super.initState();
+
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+
     _initWebView();
   }
 
@@ -29,19 +41,61 @@ class _VRWebViewState extends State<VRWebView> {
         'FlutterBridge',
         onMessageReceived: (message) {
           debugPrint('Mensaje desde JS: ${message.message}');
+          
+          if (message.message == 'scene_loaded' && widget.soundEnabled) {
+            _playAudio();
+          }
         },
       );
 
-    final String htmlContent = await rootBundle.loadString('assets/web/index.html');
+    await controller.loadFlutterAsset('assets/web/index.html');
+    await Future.delayed(const Duration(milliseconds: 800));
 
-    await controller.loadHtmlString(
-      htmlContent,
-      baseUrl: 'file:///android_asset/flutter_assets/assets/web/',
+    await controller.runJavaScript(
+      'if(window.startScene){ startScene({ stereo: true, sound: ${widget.soundEnabled} }); }',
     );
+
+    _startGyroscope();
 
     setState(() {
       isLoading = false;
     });
+  }
+
+  Future<void> _playAudio() async {
+    try {
+      await _audioPlayer.setReleaseMode(ReleaseMode.loop); 
+      await _audioPlayer.setVolume(0.8);
+      await _audioPlayer.play(AssetSource('web/sounds/maxwell.mp3'));
+      debugPrint('Audio iniciado correctamente');
+    } catch (e) {
+      debugPrint('Error al reproducir audio: $e');
+    }
+  }
+
+  void _startGyroscope() {
+    _orientationSubscription = accelerometerEventStream().listen((AccelerometerEvent event) {
+      controller.runJavaScript(
+        'if(window.updateOrientation){ updateOrientation(${event.x}, ${event.y}, ${event.z}); }',
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _orientationSubscription?.cancel();
+    _audioPlayer.stop();
+    _audioPlayer.dispose();
+
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+
+    super.dispose();
   }
 
   @override
@@ -59,8 +113,27 @@ class _VRWebViewState extends State<VRWebView> {
             child: Align(
               alignment: Alignment.topLeft,
               child: IconButton(
-                icon: const Icon(Icons.close, color: Colors.white, size: 32),
+                icon: const Icon(Icons.close, color: Colors.white, size: 30),
                 onPressed: () => Navigator.pop(context),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'Modo Cardboard',
+                    style: TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ),
               ),
             ),
           ),
